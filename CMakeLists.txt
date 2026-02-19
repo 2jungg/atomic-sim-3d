@@ -22,11 +22,18 @@ add_executable(atomic-sim-3d
   src/md_sim.cpp
 )
 
+add_executable(atomic-reaction-demo
+  src/reaction_demo.cpp
+)
+
 target_include_directories(atomic-sim-3d PRIVATE src)
+target_include_directories(atomic-reaction-demo PRIVATE src)
 
 target_link_libraries(atomic-sim-3d PRIVATE raylib)
+target_link_libraries(atomic-reaction-demo PRIVATE raylib)
 
 # Linux: link extras if needed
 if(UNIX AND NOT APPLE)
   target_link_libraries(atomic-sim-3d PRIVATE m pthread dl)
+  target_link_libraries(atomic-reaction-demo PRIVATE m pthread dl)
 endif()

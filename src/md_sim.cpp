@@ -13,12 +13,26 @@ void MDSim::reset(SimParams p, uint32_t seed) {
   f_.assign(p_.n, {});
   next_.assign(p_.n, -1);
 
-  // Initialize positions uniformly at random in [0, L)
+  // Initialize positions on a cubic lattice (with tiny jitter) to avoid
+  // severe overlaps that can cause huge LJ forces and numeric blow-ups.
   std::mt19937 rng(seed);
-  std::uniform_real_distribution<float> uni(0.0f, p_.boxL);
+  int nSide = std::max(1, (int)std::ceil(std::cbrt((double)p_.n)));
+  float a = p_.boxL / (float)nSide;
+  std::uniform_real_distribution<float> jitter(-0.05f * a, 0.05f * a);
 
-  for (int i = 0; i < p_.n; ++i) {
-    x_[i] = {uni(rng), uni(rng), uni(rng)};
+  int idx = 0;
+  for (int iz = 0; iz < nSide && idx < p_.n; ++iz) {
+    for (int iy = 0; iy < nSide && idx < p_.n; ++iy) {
+      for (int ix = 0; ix < nSide && idx < p_.n; ++ix) {
+        x_[idx] = {
+          (ix + 0.5f) * a + jitter(rng),
+          (iy + 0.5f) * a + jitter(rng),
+          (iz + 0.5f) * a + jitter(rng)
+        };
+        applyPBC(x_[idx]);
+        ++idx;
+      }
+    }
   }
 
   // Initialize velocities from normal distribution, then zero total momentum
@@ -116,12 +130,15 @@ void MDSim::computeForces() {
 
   const float rc = p_.cutoff * p_.sigma;
   const float rc2 = rc * rc;
+  const float invrc = 1.0f / rc;
 
   // Precompute energy shift so V(rc)=0 (common in MD)
   const float invrc2 = 1.0f / rc2;
   const float invrc6 = invrc2 * invrc2 * invrc2;
   const float invrc12 = invrc6 * invrc6;
   const float vshift = 4.0f * p_.epsilon * (invrc12 - invrc6);
+  const float fscalar_rc = -24.0f * p_.epsilon * invrc * (2.0f * invrc12 - invrc6);
+  const float dVdr_rc = -fscalar_rc;
 
   for (int cz = 0; cz < nz_; ++cz) {
     for (int cy = 0; cy < ny_; ++cy) {
@@ -143,19 +160,22 @@ void MDSim::computeForces() {
 
                   Vec3 dr = minImage(x_[j] - x_[i]);
                   float r2 = dot(dr, dr);
-                  if (r2 >= rc2 || r2 < 1e-12f) continue;
+                  if (r2 >= rc2) continue;
+                  if (r2 < 1e-12f) continue;
 
                   float invr2 = 1.0f / r2;
+                  float invr = std::sqrt(invr2);
                   float invr6 = invr2 * invr2 * invr2;
                   float invr12 = invr6 * invr6;
 
-                  // LJ force magnitude: 24*eps*(2*r^-13 - r^-7)
-                  float fmag = 24.0f * p_.epsilon * invr2 * (2.0f * invr12 - invr6);
+                  // Force-shifted LJ: force is continuous and exactly zero at rc.
+                  float fmag = -24.0f * p_.epsilon * invr2 * (2.0f * invr12 - invr6) - fscalar_rc * invr;
                   Vec3 fij = dr * fmag;
                   f_[i] += fij;
                   f_[j] -= fij;
 
-                  float vij = 4.0f * p_.epsilon * (invr12 - invr6) - vshift;
+                  float r = std::sqrt(r2);
+                  float vij = 4.0f * p_.epsilon * (invr12 - invr6) - vshift - (r - rc) * dVdr_rc;
                   potentialEnergy_ += vij;
                 }
               }
