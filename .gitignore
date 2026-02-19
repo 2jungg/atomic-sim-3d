@@ -1,0 +1,12 @@
+# build artifacts
+build/
+
+# local python venv used only to provide cmake in this environment
+.venv/
+
+# editor
+.vscode/
+.idea/
+
+# OS
+.DS_Store
